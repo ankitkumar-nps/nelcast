@@ -453,6 +453,7 @@ tbody tr.sel td{background:var(--blue-100)}
 .nt[open]>summary i{transform:rotate(180deg)}
 .nt>.nbody{padding:0 20px 15px;font:var(--font-caption);line-height:1.75;color:var(--text-body-primary)}
 
+.bnr{border-left:3px solid var(--yellow-600);flex-shrink:0}
 .bl{margin:8px 0 0;padding:0 0 0 18px}
 .bl li{margin-bottom:7px;line-height:1.65}
 .grp{padding:12px 16px 6px;font:700 10px var(--font-mono);letter-spacing:.08em;
@@ -616,7 +617,10 @@ async function loadSnapshot(){
       if(d && Array.isArray(d.devices)){
         S.devices    = applyScope(d.devices);
         S.tele       = d.tele || {};
-        S.snapshotAt = d.ts || Date.now();
+        /* A placeholder snapshot has ts 0. Never substitute "now" for it:
+           that stamps the page as freshly captured and makes an unpublished
+           plant look like a plant that has gone dark. */
+        S.snapshotAt = d.ts || 0;
         S.snapshotGen= d.generated || '';
         buildLive();
         ok = true;
@@ -629,7 +633,13 @@ async function loadSnapshot(){
 }
 function manualRefresh(){ loadSnapshot(); }
 
+function hasData(){ return S.snapshotAt > 0 && S.devices.length > 0; }
+
 function stampSnapshot(){
+  if(!hasData()){
+    document.getElementById('lastUpdate').textContent = 'No data snapshot published yet';
+    return;
+  }
   const age = Math.max(0, Math.floor((Date.now()-S.snapshotAt)/1000));
   const h = Math.floor(age/3600), m = Math.floor(age%3600/60);
   document.getElementById('lastUpdate').textContent =
@@ -765,6 +775,17 @@ function tile(ic,bg,col,val,lab,sub){
     '<div class="stat-l">'+lab+'</div><div class="stat-s">'+sub+'</div></div></div>';
 }
 function pill(st){ return '<span class="pill '+st+'"><span class="d"></span>'+LABEL[st]+'</span>'; }
+/* Shown on every board while no data snapshot exists. Without it the page
+   renders a complete map with every value blank, which reads as a plant that
+   has gone offline rather than one whose first snapshot is not published. */
+function banner(){
+  if(hasData()) return '';
+  return '<div class="note bnr"><div class="note-t">No plant data published yet</div>'+
+    'The register map on this page is complete and current \u2014 every PLC, address and '+
+    'tag below is real. Live <b>values</b> appear once the first data snapshot is '+
+    'published from the plant gateways; until then every reading shows as \u2014 and every '+
+    'PLC reads <b>No data</b>. This is not an outage.</div>';
+}
 function note(title, html, open){
   return '<details class="note nt"'+(open?' open':'')+'><summary><span>'+esc(title)+'</span>'+
          '<i class="ri-arrow-down-s-line"></i></summary>'+
@@ -797,6 +818,7 @@ function renderOverview(){
   }).join('');
 
   document.getElementById('board').innerHTML =
+    banner()+
     '<div class="stats">'+
       tile('ri-cpu-line','var(--blue-100)','var(--blue-700)',(M.plcs||[]).length,'PLCs read',
            (T.lines||0)+' lines \u00b7 '+(T.gateways||0)+' gateways')+
@@ -831,6 +853,7 @@ function renderPlc(p, tab){
   if(!p){ document.getElementById('board').innerHTML = '<div class="empty">Unknown PLC.</div>'; return; }
   const s = plcStats(p);
   document.getElementById('board').innerHTML =
+    banner()+
     '<div class="stats">'+
       tile('ri-price-tag-3-line','var(--green-100)','var(--green-600)',s.named,'Named tags','meaning verified')+
       tile('ri-question-line','var(--yellow-100)','var(--yellow-600)',s.cand,'Candidates','not yet named')+
@@ -938,6 +961,7 @@ function renderMeters(){
   });
 
   document.getElementById('board').innerHTML =
+    banner()+
     '<div class="stats">'+
       tile('ri-flashlight-line','var(--blue-100)','var(--blue-700)',rows.length,'Parameters mapped',
            esc(M.model||''))+
