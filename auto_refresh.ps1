@@ -34,7 +34,16 @@ function Invoke-Native {
   }
   if (-not $Quiet) {
     foreach ($line in $out) {
-      $s = ($line | Out-String).Trim()
+      # git and python write ordinary progress to stderr, which 2>&1 turns
+      # into ErrorRecords. Logging those with Out-String dumps a full
+      # PowerShell error block - red, five lines, and alarming for what is
+      # usually just "To https://github.com/...". Take the message only.
+      if ($line -is [System.Management.Automation.ErrorRecord]) {
+        $s = [string]$line.Exception.Message
+      } else {
+        $s = [string]$line
+      }
+      $s = $s.Trim()
       if ($s) { Write-Log ('    ' + $s) }
     }
   }
