@@ -71,6 +71,9 @@ CSS = u"""
 
 .board{flex:1;display:flex;flex-direction:column;gap:14px;min-height:0;overflow:hidden}
 .bscroll{flex:1;min-height:0;overflow-y:auto;display:flex;flex-direction:column;gap:14px;padding-right:2px}
+/* Column flex children shrink by default, which squeezed a long table inside
+   a .panel down to two visible rows instead of letting the area scroll. */
+.bscroll > *{flex:0 0 auto}
 
 .meta{display:flex;flex-wrap:wrap;background:var(--surface-card-primary);border-radius:var(--radius-lg);
   box-shadow:var(--shadow-drop);overflow:hidden;flex-shrink:0}
@@ -375,15 +378,26 @@ function plcStats(p){
   return {named, cand:(p.rows||[]).length-named, rep, newest,
           total:(p.rows||[]).length, state:stateOf(newest)};
 }
+/* Gateway health, judged by the DATA rather than by device names.
+   ThingsBoard device names do not carry the gateway id - matching on them
+   reported every gateway as absent while 800+ of its own registers were
+   arriving. A gateway is reporting when keys belonging to its own PLCs are
+   present, which is what "this gateway is working" actually means. */
 function gwList(){
-  const names = [];
-  (NELCAST_MAP.plcs||[]).forEach(p=>{ if(p.gateway && names.indexOf(p.gateway)<0) names.push(p.gateway); });
+  const names = [], keysOf = {};
+  (NELCAST_MAP.plcs||[]).forEach(p=>{
+    if(!p.gateway) return;
+    if(names.indexOf(p.gateway) < 0){ names.push(p.gateway); keysOf[p.gateway] = {}; }
+    (p.rows||[]).forEach(r=>{ keysOf[p.gateway][r.k] = 1; });
+  });
   names.sort();
   return names.map(n=>{
-    const devs = S.devices.filter(d=>(d.name||'').toLowerCase().includes(n.toLowerCase()));
-    let ts = 0;
-    devs.forEach(d=>{ const t=newestTs(d.id.id); if(t>ts) ts=t; });
-    return {name:n, devs:devs.length, ts, state: devs.length ? stateOf(ts) : 'none'};
+    const want = keysOf[n];
+    let ts = 0, hits = 0;
+    for(const k in S.live){
+      if(want[k]){ hits++; if(S.live[k].ts > ts) ts = S.live[k].ts; }
+    }
+    return {name:n, tags:hits, ts, state: hits ? stateOf(ts) : 'none'};
   });
 }
 
@@ -490,9 +504,9 @@ function renderOverview(){
       '<div class="gws">'+ (gws.map(g=>
         '<div class="gw"><i class="ri-router-line" style="color:var(--blue-600);font-size:17px"></i>'+
         '<div><div class="gw-n">'+esc(g.name)+'</div>'+
-        '<div class="gw-s">'+(g.devs?g.devs+' device'+(g.devs>1?'s':''):'not in snapshot')+
+        '<div class="gw-s">'+(g.tags?g.tags.toLocaleString('en-IN')+' tags reporting':'no tags in snapshot')+
         (g.ts?' \\u00b7 '+ago(g.ts)+' ago':'')+'</div></div>'+pill(g.state)+'</div>').join('')
-        || '<div class="empty" style="padding:18px">No gateway devices in this snapshot.</div>')+
+        || '<div class="empty" style="padding:18px">No gateways in this snapshot.</div>')+
       '</div>'+
       '<div class="cards">'+cards+'</div>'+
       note('How to read this',
@@ -592,7 +606,43 @@ function renderRows(){
     }).join('')+'</tbody></table>';
 }
 
-/* ---------- energy meters ---------- */
+/* ---------- energy meters ----------
+
+   Two separate things live on this board, and they must not be conflated:
+
+   1. The TDU energy feed, which is ARRIVING NOW. Its channels are paired up
+      from the ThingsBoard keys themselves (<id>_kw and <id>_kwh).
+   2. The EM6400NG direct-Modbus map, which is NOT yet collecting - a planned
+      second path to the meters, listed so the plant can see what it covers.
+
+   Channel labels below are derived from the key text, not anchored to a
+   drawing or an HMI, so they are shown beside the raw key and marked as
+   such. Naming a feeder from a key alone is exactly the guess this project
+   does not make.                                                           */
+function tduMeters(){
+  const out = {};
+  S.devices.forEach(d=>{
+    const isEnergy = /energy/i.test(d.type||'') || /energy/i.test(d.deviceProfileName||'')
+                  || /energy/i.test(d.name||'');
+    if(!isEnergy) return;
+    const t = S.tele[d.id.id] || {};
+    for(const k in t){
+      const e = t[k] && t[k][0]; if(!e) continue;
+      const m = /^(.*?)_(kwh|kw)$/i.exec(k);
+      if(!m) continue;
+      const id = m[1], metric = m[2].toLowerCase();
+      if(!out[id]) out[id] = {id, kw:null, kwh:null, kwKey:'', kwhKey:'', ts:0, dev:d.name};
+      out[id][metric] = e.value;
+      out[id][metric==='kw' ? 'kwKey' : 'kwhKey'] = k;
+      if(e.ts > out[id].ts) out[id].ts = e.ts;
+    }
+  });
+  return Object.keys(out).sort().map(k=>out[k]);
+}
+function meterLabel(id){
+  return id.replace(/_/g,' ').replace(/\\b([a-z])/g, c=>c.toUpperCase());
+}
+
 function renderMeters(){
   const M = NELCAST_MAP.meters || {};
   const rows = M.rows || [];
@@ -617,23 +667,57 @@ function renderMeters(){
       }).join('')+'</tbody></table>';
   });
 
+  /* ---- the live TDU feed ---- */
+  const tdu     = tduMeters();
+  const withKwh = tdu.filter(m=>m.kwh !== null);
+  const newest  = tdu.reduce((a,m)=>Math.max(a,m.ts), 0);
+
+  const tduTable = !tdu.length ? '' :
+    '<div class="panel"><div class="grp">Live energy feed \\u2014 '+esc(tdu[0].dev)+'</div>'+
+    '<table><thead><tr><th>Channel</th><th>ThingsBoard key</th>'+
+    '<th class="r">kW</th><th class="r">kWh</th><th class="r">Age</th>'+
+    '</tr></thead><tbody>'+
+    tdu.map(m=>
+      '<tr><td><div class="nm">'+esc(meterLabel(m.id))+'</div>'+
+        (m.kwh===null?'<div class="sub">demand only</div>':'')+'</td>'+
+      '<td><span class="addr">'+esc(m.kwKey||m.kwhKey)+'</span></td>'+
+      '<td class="r"><span class="val'+(m.kw!==null?' has':'')+'">'+
+        (m.kw!==null?esc(fmt(m.kw)):'\\u2014')+'</span></td>'+
+      '<td class="r"><span class="val'+(m.kwh!==null?' has':'')+'">'+
+        (m.kwh!==null?esc(fmt(m.kwh)):'\\u2014')+'</span></td>'+
+      '<td class="r"><span class="val">'+ago(m.ts)+'</span></td></tr>').join('')+
+    '</tbody></table></div>';
+
   document.getElementById('board').innerHTML =
     banner()+
     '<div class="stats">'+
-      tile('ri-flashlight-line','var(--blue-100)','var(--blue-700)',rows.length,'Parameters mapped',
-           esc(M.model||''))+
-      tile('ri-pulse-line','var(--grey-200)','var(--grey-700)',live,'Reporting now',
+      tile('ri-flashlight-line','var(--green-100)','var(--green-600)',tdu.length,'Channels live',
+           tdu.length ? withKwh.length+' with energy totals \\u00b7 newest '+ago(newest)+' ago'
+                      : 'no energy feed in this snapshot')+
+      tile('ri-dashboard-3-line','var(--blue-100)','var(--blue-700)',rows.length,'Parameters mapped',
+           esc(M.model||'')+' \\u2014 planned direct read')+
+      tile('ri-pulse-line','var(--grey-200)','var(--grey-700)',live,'Direct read reporting',
            esc(M.status||''))+
       tile('ri-alert-line','var(--yellow-100)','var(--yellow-600)',(M.blockers||[]).length,'Open blockers',
-           'before collection can start')+
+           'before the direct read starts')+
     '</div>'+
     '<div class="bscroll">'+
-      '<div class="note"><div class="note-t">Status \\u2014 '+esc(M.status||'')+'</div>'+
+      tduTable+
+      (tdu.length ? note('About these channel names',
+        'Each row pairs the <b>_kw</b> and <b>_kwh</b> keys that share a prefix, straight from '+
+        'ThingsBoard. The readable name is derived from that key text \\u2014 it is <b>not</b> '+
+        'anchored to a single-line diagram or an HMI, so treat it as a label, not as a verified '+
+        'identification of which feeder or load it measures. The raw key beside it is the '+
+        'authoritative identifier.') : '')+
+      note('Second path \\u2014 '+esc(M.status||'')+' (EM6400NG direct Modbus)',
+        'This is a <b>separate, planned</b> route to the meters, independent of the live feed '+
+        'above: reading the EM6400NG units directly over Modbus for full electrical detail '+
+        '(per-phase current and voltage, power factor, frequency). '+
         esc(M.where||'')+'<br><b>Comms:</b> '+esc(M.comms||'')+
         '<br><b>Addressing:</b> '+esc(M.addressing||'')+
-        '<br><b>Poller:</b> '+esc(M.poller||'')+'</div>'+
-      '<div class="note"><div class="note-t">What is still needed</div><ol class="bl">'+
-        (M.blockers||[]).map(b=>'<li>'+esc(b)+'</li>').join('')+'</ol></div>'+
+        '<br><b>Poller:</b> '+esc(M.poller||''))+
+      note('What the direct read still needs', '<ol class="bl">'+
+        (M.blockers||[]).map(b=>'<li>'+esc(b)+'</li>').join('')+'</ol>')+
       '<div class="panel">'+body+'</div>'+
     '</div>';
 }
@@ -653,12 +737,18 @@ function exportCsv(){
     return dlCsv(rows,'nelcast_plc_overview_');
   }
   if(t.id==='meters'){
-    const rows = [['Parameter','Group','Type','Unit','Protocol address','Register','Value']];
+    const rows = [['Source','Channel / parameter','ThingsBoard key','kW','kWh',
+                   'Group','Type','Unit','Protocol address','Register']];
+    tduMeters().forEach(m=>{
+      rows.push(['TDU live feed', meterLabel(m.id), m.kwKey||m.kwhKey,
+                 m.kw!==null?m.kw:'', m.kwh!==null?m.kwh:'', '','','','','']);
+    });
     ((NELCAST_MAP.meters||{}).rows||[]).forEach(r=>{
       const l = S.live[r.n];
-      rows.push([r.n,r.g,r.t,r.u||'',r.a0,r.reg,l?fmt(l.value):'']);
+      rows.push(['EM6400NG direct (planned)', r.n, '', l?fmt(l.value):'', '',
+                 r.g, r.t, r.u||'', r.a0, r.reg]);
     });
-    return dlCsv(rows,'nelcast_energy_meters_');
+    return dlCsv(rows,'nelcast_energy_');
   }
   const p = NELCAST_MAP.plcs[t.plc];
   const rows = [['PLC','Address','DB','Offset','Type','Status','ThingsBoard key','Unit','Value','Age','Note']];
