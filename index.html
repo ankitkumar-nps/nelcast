@@ -4,7 +4,7 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <meta name="robots" content="noindex, nofollow">
-<title>NowPurchase IoT Status</title>
+<title>Nelcast Pedapariya — IoT Status</title>
 <link href="https://fonts.googleapis.com/css2?family=Urbanist:wght@400;500;600;700;800&family=Oxanium:wght@400;500;600;700&display=swap" rel="stylesheet">
 <link href="https://cdn.jsdelivr.net/npm/remixicon@4.2.0/fonts/remixicon.css" rel="stylesheet">
 <style>
@@ -355,15 +355,15 @@ tbody tr.sel td{background:var(--blue-100)}
       <div class="mark"><i class="ri-stack-line"></i></div>
       <div>
         <div class="brand-n">MetalCloud</div>
-        <div class="brand-s">Internal Tools</div>
+        <div class="brand-s" id="brandSub">Internal Tools</div>
       </div>
     </div>
     <div class="sb-nav">
-      <div class="sec">IoT Status</div>
+      <div class="sec" id="secStatus">IoT Status</div>
       <div class="nav on" id="navDevices" onclick="setView('devices')">
-        <i class="ri-router-line"></i><span>All devices</span><span class="cnt" id="navDevCnt"></span>
+        <i class="ri-router-line"></i><span id="navDevLbl">All devices</span><span class="cnt" id="navDevCnt"></span>
       </div>
-      <div class="sec">Nelcast Pedapariya</div>
+      <div class="sec" id="secData">Nelcast Pedapariya</div>
       <div class="nav" id="navNelcast" onclick="setView('nelcast')">
         <i class="ri-database-2-line"></i><span>Captured data</span><span class="cnt" id="navNelCnt"></span>
       </div>
@@ -384,7 +384,7 @@ tbody tr.sel td{background:var(--blue-100)}
   <div class="main">
     <header class="topbar">
       <div class="crumb">
-        <span>Internal Tools</span><i class="ri-arrow-right-s-line"></i>
+        <span id="crumb1">Internal Tools</span><i class="ri-arrow-right-s-line"></i>
         <span id="crumb2">IoT Status</span><i class="ri-arrow-right-s-line"></i>
         <span id="crumb3">All devices</span>
       </div>
@@ -465,6 +465,13 @@ const CFG = {
   JWT_MS:   14 * 60 * 1000,
   HEADLINE: 3,
   SNAPSHOT: 'data/snapshot.json',   // shipped by the published build; absent locally
+
+  /* SCOPE — this build belongs to one customer and holds only that plant's
+     devices. The filter runs where data ENTERS the page, not at render time,
+     so another plant's device never reaches state and cannot be counted,
+     drawn, searched or exported. '' = the whole NowPurchase fleet, which is
+     what the internal build in Downloads uses. */
+  SCOPE:    'Nelcast Pedapariya',
 };
 
 /* Raw / housekeeping keys — never shown as a device's headline reading. */
@@ -704,8 +711,8 @@ async function loadAll(){
       more = !!d.hasNext; page++;
       if(page>60) break;
     }
-    S.devices = devs;
-    await loadTele(devs);
+    S.devices = applyScope(devs);
+    await loadTele(S.devices);
     S.lastErr='';
     document.getElementById('lastUpdate').textContent =
       'Updated '+new Date().toLocaleTimeString('en-IN',{hour12:false});
@@ -748,7 +755,7 @@ async function loadSnapshot(){
     if(r.ok){
       const d = await r.json();
       if(d && Array.isArray(d.devices)){
-        S.devices = d.devices; S.tele = d.tele || {};
+        S.devices = applyScope(d.devices); S.tele = d.tele || {};
         S.snapshotAt = d.ts || Date.now(); S.snapshotGen = d.generated || '';
         ok = true;
       }
@@ -787,6 +794,8 @@ function plantOf(dev){
     if(cfg.keys.some(k=>n.includes(k))) return {name, ...cfg};
   return {name:'Unassigned', keys:[], icon:'❓', col:'#9ca3af'};
 }
+function inScope(d){ return !CFG.SCOPE || plantOf(d).name===CFG.SCOPE; }
+function applyScope(devs){ return CFG.SCOPE ? (devs||[]).filter(inScope) : (devs||[]); }
 function newestTs(id){
   const t = S.tele[id]; if(!t) return 0;
   let m = 0;
@@ -851,8 +860,11 @@ function setView(v){
   document.getElementById('viewNelcast').style.display = v==='nelcast'?'flex':'none';
   document.getElementById('navDevices').classList.toggle('on', v==='devices');
   document.getElementById('navNelcast').classList.toggle('on', v==='nelcast');
-  document.getElementById('crumb2').textContent = v==='devices'?'IoT Status':'Nelcast Pedapariya';
-  document.getElementById('crumb3').textContent = v==='devices'?'All devices':'Captured data';
+  const sc = !!CFG.SCOPE;
+  document.getElementById('crumb2').textContent =
+    v==='devices' ? (sc?'Live status':'IoT Status') : (sc?'Register map':'Nelcast Pedapariya');
+  document.getElementById('crumb3').textContent =
+    v==='devices' ? (sc?'Devices':'All devices') : 'Captured data';
   render();
 }
 
@@ -878,9 +890,11 @@ function render(){
   const plants = {};
   all.forEach(d=>{ const p=plantOf(d).name; plants[p]=(plants[p]||0)+1; });
 
+  const totalSub = CFG.SCOPE
+    ? keys.toLocaleString('en-IN')+' telemetry keys'
+    : Object.keys(plants).length+' plants · '+keys.toLocaleString('en-IN')+' keys';
   document.getElementById('stats').innerHTML =
-      tile('ri-router-line','var(--blue-100)','var(--blue-700)',all.length,'Total devices',
-           Object.keys(plants).length+' plants · '+keys.toLocaleString('en-IN')+' keys')
+      tile('ri-router-line','var(--blue-100)','var(--blue-700)',all.length,'Total devices',totalSub)
     + tile('ri-wifi-line','var(--green-100)','var(--green-600)',c.ok,'Live','newest point &lt; 10 min')
     + tile('ri-time-line','var(--yellow-100)','var(--yellow-600)',c.stale,'Stale','10 min – 6 h old')
     + tile('ri-wifi-off-line','var(--red-100)','var(--red-600)',c.down,'Down','&gt; 6 h old')
@@ -891,6 +905,12 @@ function render(){
   const pchip=(name,n)=>`<div class="chip ${S.plant===name?'on':''}" onclick="setPlant(this.dataset.p)"
       data-p="${esc(name)}" title="${esc(name)}"><span class="lbl">${esc(name==='all'?'All':name)}</span>${
       n!=null?`<span class="n">(${n})</span>`:''}</div>`;
+
+  const plantSec = CFG.SCOPE ? '' :
+    `<div class="fsec"><div class="fsec-t">By plant</div><div class="chips">
+      ${pchip('all',null)}
+      ${Object.keys(plants).sort((a,b)=>plants[b]-plants[a]||a.localeCompare(b)).map(p=>pchip(p,plants[p])).join('')}
+    </div></div>`;
 
   document.getElementById('toolbar').innerHTML = `
     <div class="rail-hd">
@@ -903,10 +923,7 @@ function render(){
       ${chip('all','All',all.length)}${chip('ok','Live',c.ok,'ok')}${chip('stale','Stale',c.stale,'stale')}
       ${chip('down','Down',c.down,'down')}${chip('none','No data',c.none,'none')}
     </div></div>
-    <div class="fsec"><div class="fsec-t">By plant</div><div class="chips">
-      ${pchip('all',null)}
-      ${Object.keys(plants).sort((a,b)=>plants[b]-plants[a]||a.localeCompare(b)).map(p=>pchip(p,plants[p])).join('')}
-    </div></div>`;
+    ${plantSec}`;
 
   renderList();
 }
@@ -925,12 +942,14 @@ function renderList(){
   if(!devs.length){
     host.innerHTML = `<div class="empty">${
       S.devices.length ? 'No device matches this filter.'
-      : S.snapshotAt ? 'No snapshot data yet — run refresh.ps1 to publish one. The Nelcast register map below is unaffected.'
+      : S.snapshotAt ? (CFG.SCOPE
+          ? 'This snapshot carries no device data yet. The register map is unaffected.'
+          : 'No snapshot data yet — run refresh.ps1 to publish one.')
       : 'No devices returned by the server.'}</div>`;
     return;
   }
   host.innerHTML = `<table><thead><tr>
-      <th>Device</th><th>Plant</th><th>Latest readings</th>
+      <th>Device</th>${CFG.SCOPE?'':'<th>Plant</th>'}<th>Latest readings</th>
       <th class="c">Status</th><th class="r">Keys</th><th class="r">Last data</th>
     </tr></thead><tbody>${devs.map(rowFor).join('')}</tbody></table>`;
 }
@@ -944,7 +963,7 @@ function rowFor(d){
     : `<div class="sub" style="font-style:italic">no telemetry keys</div>`;
   return `<tr class="clickable ${S.sel===id?'sel':''}" onclick="openDP('${id}')">
     <td><div class="nm">${esc(d.name)}</div><div class="sub">${esc(d.type||d.deviceProfileName||'device')}</div></td>
-    <td><div class="sub" style="color:var(--text-body-primary)">${esc(plantOf(d).name)}</div></td>
+    ${CFG.SCOPE?'':`<td><div class="sub" style="color:var(--text-body-primary)">${esc(plantOf(d).name)}</div></td>`}
     <td>${reads}</td>
     <td class="c"><span class="pill ${st}"><span class="d"></span>${LABEL[st]}</span></td>
     <td class="r"><span class="val">${n}</span></td>
@@ -1221,7 +1240,7 @@ function exportCsv(){
       Object.keys(S.tele[id]||{}).length, id
     ]);
   });
-  dlCsv(rows, 'np_iot_status_');
+  dlCsv(rows, CFG.SCOPE ? 'nelcast_status_' : 'np_iot_status_');
 }
 function exportNelcastCsv(){
   const live = nelcastLive();
@@ -1247,11 +1266,45 @@ function dlCsv(rows, prefix){
 }
 
 /* ============================================================
+   SCOPE CHROME — relabel the shell for a single-customer build
+   ============================================================ */
+function applyScopeChrome(){
+  if(!CFG.SCOPE) return;
+  const set=(id,t)=>{ const el=document.getElementById(id); if(el) el.textContent=t; };
+  set('brandSub',  CFG.SCOPE);
+  set('crumb1',    CFG.SCOPE);
+  set('secStatus', 'Live status');
+  set('navDevLbl', 'Devices');
+  set('secData',   'Captured data');
+  set('crumb2',    'Live status');
+  set('crumb3',    'Devices');
+  const gs = document.querySelector('.gate-logo .brand-s');
+  if(gs) gs.textContent = CFG.SCOPE;
+}
+/* A customer-scoped build is published to the open web. If its snapshot will
+   not load it must say so plainly — never fall back to an internal sign-in
+   form in front of the customer. */
+function showUnavailable(){
+  const card = document.querySelector('.gate-card');
+  if(!card) return;
+  card.innerHTML =
+    `<div class="gate-logo"><div class="mark"><i class="ri-stack-line"></i></div>
+       <div><div class="brand-n">MetalCloud</div><div class="brand-s">${esc(CFG.SCOPE)}</div></div></div>
+     <div style="font:var(--font-h4);color:var(--text-heading-primary);margin-bottom:10px">Status data unavailable</div>
+     <div style="font:500 12px var(--font-mono);color:var(--text-body-secondary);line-height:1.7">
+       This page could not load its data snapshot. It returns on its own once the
+       next snapshot is published — nothing needs doing here.</div>`;
+}
+
+/* ============================================================
    BOOT — auto sign-in if credentials were remembered
    ============================================================ */
 (async function(){
+  applyScopeChrome();
   // A published build ships a snapshot and needs no credentials at all.
   if(await loadSnapshot()){ enterSnapshotApp(); return; }
+
+  if(CFG.SCOPE){ showUnavailable(); return; }
 
   let c=null;
   try{ c = JSON.parse(localStorage.getItem('np_cred')||'null'); }catch(e){}
