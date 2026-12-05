@@ -1,0 +1,4 @@
+
+# Never commit a credential, even an encrypted one.
+.np_tb_cred.xml
+*.cred.xml
