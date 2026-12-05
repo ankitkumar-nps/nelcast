@@ -17,19 +17,28 @@ Write-Host '  Nelcast snapshot refresh' -ForegroundColor Cyan
 Write-Host '  ------------------------'
 
 # --- step 0: is anyone actually at the keyboard? ---------------------------
-if (-not [Environment]::UserInteractive) {
-  Write-Host ''
-  Write-Host '  This shell is not interactive, so the password prompt cannot be' -ForegroundColor Yellow
-  Write-Host '  answered. Open a normal PowerShell window and run it there.' -ForegroundColor Yellow
-  exit 2
+# [Environment]::UserInteractive stays $true under -NonInteractive, so asking
+# it proves nothing. The only reliable test is to try the prompt and catch it.
+function Read-Answer {
+  param([string]$Prompt, [switch]$Secret)
+  try {
+    if ($Secret) { return Read-Host $Prompt -AsSecureString }
+    return Read-Host $Prompt
+  } catch {
+    Write-Host ''
+    Write-Host '  This shell cannot show a prompt (it is non-interactive), so the' -ForegroundColor Yellow
+    Write-Host '  password cannot be typed. Open a normal PowerShell window - not a' -ForegroundColor Yellow
+    Write-Host '  bash-style prompt - and run it there.' -ForegroundColor Yellow
+    exit 2
+  }
 }
 
-if (-not $env:TB_USER) { $env:TB_USER = Read-Host '  ThingsBoard login' }
+if (-not $env:TB_USER) { $env:TB_USER = Read-Answer '  ThingsBoard login' }
 if ([string]::IsNullOrWhiteSpace($env:TB_USER)) {
   Write-Host '  No login entered - stopping.' -ForegroundColor Yellow; exit 2
 }
 
-$sec = Read-Host ('  Password for ' + $env:TB_USER) -AsSecureString
+$sec = Read-Answer ('  Password for ' + $env:TB_USER) -Secret
 if (-not $sec -or $sec.Length -eq 0) {
   Write-Host '  No password entered - stopping.' -ForegroundColor Yellow; exit 2
 }
