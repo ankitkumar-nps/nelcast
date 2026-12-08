@@ -235,7 +235,20 @@ def main():
         "tele": tele,
     }
 
-    # Two refusals before anything is written, because this file is published.
+    # Refusals before anything is written, because this file is published.
+    #
+    # Empty telemetry is the dangerous one. Each device's fetch is wrapped in
+    # a try/except that falls back to {}, so when the server is unwell every
+    # device "succeeds" with no keys, this script exits 0, and the caller
+    # cheerfully commits and publishes a dashboard with nothing on it. That
+    # happened on 2026-12-08 (commit bfe54b7) while ThingsBoard was returning
+    # 500s. A snapshot with devices but no readings is a failure, not data.
+    total_keys = sum(len(v) for v in tele.values())
+    if slim and total_keys == 0:
+        sys.exit("Refusing to write: %d device(s) but ZERO telemetry keys - "
+                 "the server is probably failing. Keeping the previous "
+                 "snapshot." % len(slim))
+
     stray = [d["name"] for d in slim if not in_scope(d["name"])]
     if stray:
         sys.exit("Refusing to write: out-of-scope device(s) present: %s"
